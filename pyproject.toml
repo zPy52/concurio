@@ -3,18 +3,17 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "prompt-pipeline"
-version = "0.1.1"
-description = "A Python package to simplify type-safe LLM prompts chaining"
+name = "concurio"
+version = "0.0.1"
+description = "Simple concurrency pool executors for Python"
 readme = "README.md"
 authors = [
-    { name = "Antonio Peña Peña", email = "antoniopenapena52@gmail.com" }
+    { name = "Antonio Peña Peña", email = "toni@antokel.com" }
 ]
 license = { file = "LICENSE" }
 requires-python = ">=3.8"
 dependencies = [
-    "openai>=1.66.3",
-    "pydantic>=2.10.6",
+    "tqdm>=4.40.0"
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -34,4 +33,4 @@ Repository = "https://github.com/zPy52/prompt-pipeline"
 Issues = "https://github.com/zPy52/prompt-pipeline/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/prompt_pipeline"] 
+packages = ["src/concurio"] 
