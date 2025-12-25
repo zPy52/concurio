@@ -1,134 +1,145 @@
-# Prompt Pipeline
+# Concurio
 
-A modern, type-safe prompt pipeline for LLM interactions. This package provides a clean, intuitive API for building prompt pipelines with full type safety and modern Python features.
+**Concurio** is a tiny `asyncio`-based concurrency pool for running many **async** callables with:
 
-## Features
+- **Concurrency limiting** via a semaphore
+- **Optional rate limiting** (max executions per minute)
+- **Per-task timeouts** that return a `TimeoutedTask` record (instead of raising)
+- **Streaming results** as tasks complete, with optional **`tqdm` progress**
 
-- 🔒 Full type safety with generics and Pydantic models
-- 🔗 Chain-style API for building pipelines
-- 🎨 Decorator support for clean prompt definitions
-- 📦 Context sharing between prompts
-- 🔄 Automatic dependency handling between prompts
-- ⚡ Modern Python features and best practices
+Project status: **alpha** (API may change).
 
 ## Installation
 
+If you’ve published this package to PyPI:
+
 ```bash
-pip install prompt-pipeline
+pip install concurio
 ```
 
-## Quick Start
+From source (this repo):
 
-Here's a simple example of using the pipeline:
+```bash
+pip install -e .
+```
+
+Python: **3.8+**. Dependency: **`tqdm`**.
+
+## Quickstart (sync entrypoint)
+
+Use `AsyncPoolExecutor.as_events()` when you’re in a normal (non-async) script and want Concurio to manage the event loop internally.
 
 ```python
-from pydantic import BaseModel
-from prompt_pipeline import PromptPipeline
+import asyncio
+from concurio import AsyncPoolExecutor, TqdmConfig, TimeoutedTask
 
-# Define your models
-class TranslatorContext(BaseModel):
-    source_text: str
-    target_language: str
 
-class ContextModel(BaseModel):
-    context: str
+async def fetch(i: int) -> int:
+    await asyncio.sleep(0.1)
+    return i * 2
 
-class TranslationModel(BaseModel):
-    translation: str
 
-# Chain-style API
-pipeline = (
-    PromptPipeline[TranslatorContext, TranslationModel]()
-    .add_prompt(
-        "Analyze the context of this text: {context.source_text}",
-        output_model=ContextModel,
-        name="context"
+def main() -> None:
+    results: list[int] = []
+    errors: list[Exception] = []
+    timeouts: list[TimeoutedTask] = []
+
+    with AsyncPoolExecutor(concurrency=10) as pool:
+        for i in range(100):
+            pool.submit(fetch, i, wait_timeout=2.0)
+
+        pool.as_events(
+            on_done=results.append,
+            on_error=errors.append,
+            on_timeout=timeouts.append,
+            tqdm_config=TqdmConfig(desc="Fetching", total=100),
+        )
+
+    print(f"done={len(results)} errors={len(errors)} timeouts={len(timeouts)}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+## Usage inside an async app
+
+If you’re already in an async context (FastAPI, async CLI, notebooks, etc.), use `async_as_events()` and **do not** call `as_events()` (because `as_events()` uses `asyncio.run()` internally).
+
+```python
+import asyncio
+from concurio import AsyncPoolExecutor, TqdmConfig
+
+
+async def work(i: int) -> int:
+    await asyncio.sleep(0.05)
+    return i
+
+
+async def run() -> None:
+    results: list[int] = []
+
+    pool = AsyncPoolExecutor(concurrency=25)
+    for i in range(500):
+        pool.submit(work, i)
+
+    await pool.async_as_events(
+        on_done=results.append,
+        on_error=lambda e: print("error:", repr(e)),
+        on_timeout=lambda t: print("timeout:", t),
+        tqdm_config=TqdmConfig(desc="Working"),
     )
-    .add_prompt(
-        "Translate this text to {context.target_language} using the context: {prev.context}",
-        output_model=TranslationModel,
-        name="translate",
-        depends_on="context"
-    )
-)
 
-# Execute the pipeline
-result = pipeline.execute(TranslatorContext(
-    source_text="Hello, world!",
-    target_language="Spanish"
-))
+    print("results:", len(results))
+
+
+asyncio.run(run())
 ```
 
-## Decorator Style
+## Timeouts
 
-You can also use decorators for a more declarative style:
+Concurio supports two different timeout concepts:
+
+- **Per-task timeout** (`wait_timeout` passed to `submit()`): if the task takes too long, the result is a **`TimeoutedTask`** instance (it does *not* raise).
+- **Iteration timeout** (`timeout` passed to `as_events()` / `async_as_events()`): passed to `asyncio.as_completed(...)`. If it expires, iteration may stop early (and an exception may be surfaced through `on_error`).
+
+## Rate limiting
+
+Limit executions to a maximum number of task starts per minute:
 
 ```python
-from prompt_pipeline import PromptPipeline, prompt
+from concurio import AsyncPoolExecutor
 
-class TranslationPipeline(PromptPipeline[TranslatorContext, TranslationModel]):
-    @prompt(output_model=ContextModel)
-    def get_context(self, context: TranslatorContext) -> ContextModel:
-        """
-        Analyze the context of this text: {context.source_text}
-        Consider the target language: {context.target_language}
-        """
-        pass
-    
-    @prompt(output_model=TranslationModel, depends_on="get_context")
-    def translate(self, context: TranslatorContext) -> TranslationModel:
-        """
-        Translate this text to {context.target_language}
-        Using the context: {prev.context}
-        """
-        pass
-
-# Use the pipeline
-pipeline = TranslationPipeline()
-result = pipeline.execute(context)
+pool = AsyncPoolExecutor(concurrency=20, max_executions_per_minute=120)  # 2/sec average
 ```
 
-## Advanced Features
+This is helpful for external APIs where you want both:
 
-### Configuration
+- **Parallelism** (concurrency), and
+- **A global request rate cap** (rate limiter).
 
-Configure prompts with specific parameters:
+## Progress reporting
 
-```python
-pipeline = (
-    PromptPipeline()
-    .add_prompt("Your prompt", output_model=YourModel)
-    .model("gpt-4")
-    .configure(
-        temperature=0.7,
-        max_tokens=100
-    )
-)
-```
+- If `tqdm_config` is provided and stdout is a TTY, Concurio uses `tqdm.asyncio.tqdm_asyncio.as_completed(...)`.
+- If stdout is *not* a TTY (e.g. CI logs), it falls back to plain `asyncio.as_completed(...)` and logs progress periodically via `logging`.
 
-### Context Variables
+## API overview
 
-Share variables between prompts:
+The public imports are exposed from `concurio`:
 
-```python
-context = pipeline.context(
-    text="Hello",
-    language="Spanish"
-)
-context.set_var("style", "formal")
-```
+- **`AsyncPoolExecutor(concurrency: int | None = None, max_executions_per_minute: int | None = None)`**
+  - `submit(func, *args, wait_timeout: float | None = None, **kwargs) -> Awaitable`
+  - `as_events(on_done, on_error, on_timeout, timeout: float | None = None, tqdm_config: TqdmConfig | None = None) -> None`
+  - `async_as_events(on_done, on_error, on_timeout, timeout: float | None = None, tqdm_config: TqdmConfig | None = None) -> None`
+  - `count() -> int` (also `len(pool)`)
+- **`TqdmConfig(desc: str = "Processing tasks", total: int | None = None, disable: bool = False)`**
+- **`TimeoutedTask`** (dataclass with `func_name`, `timeout`, `args`, `kwargs`)
 
-### Single Prompt Execution
+## Notes / gotchas
 
-Execute a single prompt without building a pipeline:
+- **Async callables only**: `submit()` expects an `async def` function (i.e. returns an awaitable). If you need to run sync work, wrap it with `asyncio.to_thread(...)` in your own async wrapper.
+- **Reuse**: `AsyncPoolExecutor` collects coroutines you submit; exiting the context manager clears the internal list.
 
-```python
-result = pipeline.execute_single(
-    "Translate {text} to {language}",
-    output_model=TranslationModel
-)
-```
+## License
 
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
+Apache-2.0. See `LICENSE`.

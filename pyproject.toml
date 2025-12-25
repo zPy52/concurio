@@ -28,9 +28,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/zPy52/prompt-pipeline"
-Repository = "https://github.com/zPy52/prompt-pipeline"
-Issues = "https://github.com/zPy52/prompt-pipeline/issues"
+Homepage = "https://github.com/zPy52/concurio"
+Repository = "https://github.com/zPy52/concurio"
+Issues = "https://github.com/zPy52/concurio/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/concurio"] 
